@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Nightly backup of one environment: database dump + uploaded files, encrypted with age.
 # The server can encrypt but not decrypt; Graphnix holds the private key offline.
+# recipients.txt holds a post-quantum (age1pq1...) key, which needs age 1.3+ in /usr/local/bin
+# (docs/server-setup.md, section 6).
 # The shop's backup server pulls /srv/graphnix/backups/files and keeps 30 days.
 #
 #   backup.sh production

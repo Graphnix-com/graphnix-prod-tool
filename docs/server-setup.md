@@ -77,22 +77,42 @@ Check `https://staging.jobs.graphnix.com/ops/health/`. Repeat for production whe
 
 ## 6. Hung-container restarts and backups
 
-**Encryption key.** On a trusted PC (not the server), install
-[age](https://github.com/FiloSottile/age) and run `age-keygen -o graphnix-backup.key`.
-Store that file in the password manager; without it, no backup can be restored. Copy the
-`Public key: age1...` line it prints.
+Backups hold customer details, so they use a **post-quantum** key: someone who copies a
+backup today can't open it later with a quantum computer. That needs age 1.3 or newer on
+both the server and the trusted PC. Ubuntu's `apt` package is older, so install age from its
+release page instead.
+
+**Encryption key.** On a trusted PC (not the server), install age 1.4.0 or newer from
+[its releases page](https://github.com/FiloSottile/age/releases) and run
+`age-keygen -o graphnix-backup.key`. Since 1.4.0 that makes a post-quantum key. Check the
+`Public key:` line it prints starts with `age1pq1`. If it starts with plain `age1`, the age
+on that PC is too old. Store the key file in the password manager; without it, no backup can
+be restored. Copy the whole public key. It is one line of about 2,000 characters.
+
+Install age on the server (the checksum is for v1.4.0's `linux-amd64` file):
 
 ```bash
-sudo apt install -y age rsync
+cd /tmp
+curl -fsSLO https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age-v1.4.0-linux-amd64.tar.gz" | sha256sum -c
+tar xzf age-v1.4.0-linux-amd64.tar.gz
+sudo install -m 755 age/age age/age-keygen /usr/local/bin/
+age --version   # expect v1.4.0
+```
+
+```bash
+sudo apt install -y rsync
 sudo groupadd --system backup-pull
 sudo mkdir -p /srv/graphnix/backups/files /srv/graphnix/backups/state
 sudo chown root:backup-pull /srv/graphnix/backups/files
 sudo chmod 2750 /srv/graphnix/backups/files
-echo "age1...your public key..." | sudo tee /srv/graphnix/backups/recipients.txt
+sudo nano /srv/graphnix/backups/recipients.txt   # paste the age1pq1... public key as one line
+head -c 7 /srv/graphnix/backups/recipients.txt; echo   # expect age1pq1
 sudo cp /srv/graphnix/production/deploy/host/graphnix.cron /etc/cron.d/graphnix
 ```
 
 Test a backup now: `sudo /srv/graphnix/production/deploy/host/backup.sh production`.
+age prints a warning if the key isn't post-quantum.
 
 **Restore test** (on the trusted PC, with a downloaded backup):
 
@@ -100,6 +120,26 @@ Test a backup now: `sudo /srv/graphnix/production/deploy/host/backup.sh producti
 age -d -i graphnix-backup.key db-<stamp>.dump.age > restore.dump
 pg_restore --list restore.dump | head
 ```
+
+### Switching an existing server to a post-quantum key
+
+For servers set up with an older age and a plain `age1...` key (before December 2026). Do it
+all on one day, in this order:
+
+1. **Install age 1.4.0 on the server** with the commands above. The cron job's `PATH` puts
+   `/usr/local/bin` first, so backups use the new version from tonight. Then remove the old
+   package so nothing picks it up by mistake: `sudo apt remove -y age`.
+2. **Make the new key** on the trusted PC (age 1.4.0 or newer), as above. Save it in the
+   password manager as `graphnix-backup.key (post-quantum)`. **Keep the old key**: backups
+   made before today still need it.
+3. **Replace** the line in `/srv/graphnix/backups/recipients.txt` with the new public key. Do not add
+   it alongside the old one. A backup can be opened with any key it was made for, so keeping
+   the old key there would leave every backup open to the old, breakable one.
+4. **Run a backup by hand and test a restore** with the new key (the commands above). Check
+   `head -c 7 /srv/graphnix/backups/recipients.txt` prints `age1pq1`.
+5. **After 30 days**, every backup made with the old key has been deleted from the server
+   (7 days) and the shop NAS (30 days). You can then delete the old key from the password
+   manager, unless an off-site copy (Hyper Backup) keeps older backups.
 
 ## 7. The shop's backup server pulls the backups
 
